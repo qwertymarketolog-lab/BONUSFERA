@@ -1,0 +1,34 @@
+name: Проверки DEMO/TEST
+
+on:
+  push:
+    branches:
+      - work/mvp-foundation-2026-12-15
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      JWT_SECRET: ci-only-secret-never-used-outside-tests-123456
+      DATABASE_URL: postgresql+psycopg://bonusfera:bonusfera_demo_only@127.0.0.1:5432/bonusfera
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Установить зависимости
+        run: |
+          python -m pip install --upgrade pip
+          pip install "fastapi>=0.115,<1" "uvicorn[standard]>=0.30,<1" "sqlalchemy>=2,<3" "psycopg[binary]>=3.2,<4" "alembic>=1.14,<2" "pydantic-settings>=2.6,<3" "pwdlib[argon2]>=0.2,<1" "PyJWT>=2.10,<3" "email-validator>=2.2,<3" "pytest>=8.3" "httpx>=0.27"
+      - name: Проверить Python-синтаксис
+        run: python -m compileall -q app tests
+      - name: Запустить тесты DEMO-ограничений
+        run: pytest -q
