@@ -4,6 +4,7 @@ const nextConfig = {
   async rewrites() {
     return [
       { source: "/api-docs", destination: `${backendOrigin}/docs` },
+      { source: "/openapi.json", destination: `${backendOrigin}/openapi.json` },
       { source: "/api/:path*", destination: `${backendOrigin}/api/:path*` },
     ];
   },
