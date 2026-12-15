@@ -1,7 +1,7 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+const API = process.env.NEXT_PUBLIC_API_URL || "/api/v1";
 type User = { id:number; email:string; full_name:string; role:string; is_active:boolean };
 type Business = { id:number; slug:string; name:string; description:string; category:{name:string;icon:string}; demo_notice:string; locations:{id:number;name:string;city:string;address:string}[] };
 type Offer = { id:number; title:string; description:string; reward_type:string; reward_value:number; business:{slug:string;name:string} };
@@ -64,7 +64,7 @@ export default function Home(){
     <header><div className="brand"><b>Б</b> БОНУСФЕРА</div><span className="demo">DEMO / TEST</span></header>
     <section className="hero"><small>ЭКОСИСТЕМА ВЫГОДНЫХ ПОКУПОК</small><h1>Собирай выгоду.<br/><em>Элемент за элементом.</em></h1><p>Каталог магазинов и услуг, предложения и игровые механики лояльности — в одном демонстрационном кабинете.</p>
     {user?<div className="signed"><strong>Кабинет открыт</strong><span>{user.full_name} · {user.role}</span><span>{user.email}</span><button onClick={signOut}>Выйти</button></div>:<form className="login" onSubmit={signIn}><h2>Вход в тестовый кабинет</h2><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label><label>Пароль<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy}>{busy?"Входим…":"Войти"}</button>{error&&<p className="error">{error}</p>}<small>Покупатель: buyer@bonusfera.demo / BuyerDemo2026!</small><small>Бизнес: business@bonusfera.demo / BusinessDemo2026!</small></form>}
-    <a className="api" href="http://localhost:8000/docs">Документация API ↗</a></section>
+    <a className="api" href="/api-docs" target="_blank" rel="noreferrer">Документация API ↗</a></section>
     {user?.role==="buyer"&&<section className="cabinet"><small>ЛИЧНЫЙ КАБИНЕТ</small><h2>Привет, {user.full_name}!</h2><p>Здесь будут твои собранные пазлы, история начислений, избранное и дисконтные карты. Сейчас доступен просмотр DEMO-каталога и кампании.</p></section>}
     {user?.role==="business"&&<section className="cabinet"><small>КАБИНЕТ БИЗНЕСА</small><h2>Управление магазином</h2>{businessStats?<div className="businessStats">{businessStats.businesses.map(b=><article key={b.id}><h3>{b.name}</h3><p>Торговых точек: {b.locations}</p><p>Предложений: {b.offers}</p></article>)}</div>:<p>Не удалось загрузить данные бизнеса.</p>}<p>В следующем этапе здесь появятся редактор предложений, управление точками, сотрудники и подтверждение тестовых операций.</p></section>}
     {user&&error&&<p className="error">{error}</p>}
