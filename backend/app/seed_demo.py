@@ -38,6 +38,7 @@ def main():
             if not db.scalar(select(User).where(User.email==email)):
                 db.add(User(email=email,full_name=name,password_hash=passwords.hash(pwd),role=role))
         db.flush()
+        business_user=db.scalar(select(User).where(User.email=="business@bonusfera.demo"))
         category_map={}
         for slug,name,icon in CATEGORIES:
             obj=db.scalar(select(Category).where(Category.slug==slug))
@@ -48,7 +49,7 @@ def main():
         for slug,name,description,category_slug,location_name in BUSINESSES:
             obj=db.scalar(select(Business).where(Business.slug==slug))
             if not obj:
-                obj=Business(slug=slug,name=name,description=description,category=category_map[category_slug]);db.add(obj);db.flush()
+                obj=Business(slug=slug,name=name,description=description,category=category_map[category_slug],owner_user_id=business_user.id);db.add(obj);db.flush()
             business_map[slug]=obj
             if not db.scalar(select(StoreLocation).where(StoreLocation.business_id==obj.id)):
                 db.add(StoreLocation(business_id=obj.id,name=location_name,city="Демо-город",address="Тестовый адрес, DEMO"))
