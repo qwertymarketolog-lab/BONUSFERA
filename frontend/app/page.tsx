@@ -1,33 +1,58 @@
 "use client";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 type User = { id:number; email:string; full_name:string; role:string; is_active:boolean };
-type AuthResult = { access_token:string; token_type:string; user:User };
-const cards=[["🎁","Предложения","Скидки и акции партнёров"],["💳","Мои карты","Дисконтные карты в одном месте"],["⭐","Вознаграждения","История бонусов и начислений"],["🎟️","Розыгрыши","Сертификаты и призы"]];
+type Business = { id:number; slug:string; name:string; description:string; category:{name:string;icon:string}; demo_notice:string; locations:{id:number;name:string;city:string;address:string}[] };
+type Offer = { id:number; title:string; description:string; reward_type:string; reward_value:number; business:{slug:string;name:string} };
+type Puzzle = { id:number; slug:string; title:string; description:string; reward_type:string; reward_value:number; required_businesses:string[] };
+type BusinessStats = {account:User;businesses:{id:number;name:string;locations:number;offers:number}[]};
 export default function Home(){
   const [email,setEmail]=useState("buyer@bonusfera.demo");
   const [password,setPassword]=useState("BuyerDemo2026!");
   const [user,setUser]=useState<User|null>(null);
+  const [token,setToken]=useState("");
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
+  const [businesses,setBusinesses]=useState<Business[]>([]);
+  const [offers,setOffers]=useState<Offer[]>([]);
+  const [puzzles,setPuzzles]=useState<Puzzle[]>([]);
+  const [businessStats,setBusinessStats]=useState<BusinessStats|null>(null);
+  const [catalogError,setCatalogError]=useState("");
+  useEffect(()=>{ Promise.all([
+    fetch(`${API}/catalog`).then(r=>{if(!r.ok)throw new Error("Каталог недоступен");return r.json()}),
+    fetch(`${API}/offers`).then(r=>{if(!r.ok)throw new Error("Предложения недоступны");return r.json()}),
+    fetch(`${API}/puzzles`).then(r=>{if(!r.ok)throw new Error("Пазлы недоступны");return r.json()})
+  ]).then(([b,o,p])=>{setBusinesses(b);setOffers(o);setPuzzles(p)}).catch(e=>setCatalogError(e instanceof Error?e.message:"Нет связи с API")); },[]);
   async function signIn(event:FormEvent){
-    event.preventDefault();setBusy(true);setError("");
+    event.preventDefault();setBusy(true);setError("");setBusinessStats(null);
     try{
       const response=await fetch(`${API}/auth/login`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});
-      const data=await response.json();
-      if(!response.ok)throw new Error(data.detail||"Не удалось войти");
-      const auth=data as AuthResult;
+      const data=await response.json();if(!response.ok)throw new Error(data.detail||"Не удалось войти");
+      const auth=data as {access_token:string;user:User};
       const profile=await fetch(`${API}/auth/me`,{headers:{Authorization:`Bearer ${auth.access_token}`}});
       if(!profile.ok)throw new Error("Не удалось загрузить профиль");
-      setUser(await profile.json());
+      const me=await profile.json() as User;setUser(me);setToken(auth.access_token);
+      if(me.role==="business"){
+        const response=await fetch(`${API}/business/me`,{headers:{Authorization:`Bearer ${auth.access_token}`}});
+        if(response.ok)setBusinessStats(await response.json());
+      }
     }catch(e){setError(e instanceof Error?e.message:"Ошибка соединения с API");}
     finally{setBusy(false);}
   }
-  return <main className="page"><header><div className="brand"><b>Б</b> БОНУСФЕРА</div><span className="demo">ДЕМО-РЕЖИМ</span></header>
-    <section className="hero"><small>ТВОЯ ВЫГОДА — В ОДНОМ МЕСТЕ</small><h1>Больше бонусов.<br/><em>Меньше лишних карт.</em></h1><p>Собирай предложения, храни карты лояльности и следи за вознаграждениями в одном кабинете.</p>
-    {user?<div className="signed"><strong>Вы вошли в кабинет</strong><span>{user.full_name} · {user.role}</span><span>{user.email}</span><button onClick={()=>setUser(null)}>Выйти</button></div>:<form className="login" onSubmit={signIn}><h2>Вход в демо-кабинет</h2><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label><label>Пароль<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy}>{busy?"Входим…":"Войти"}</button>{error&&<p className="error">{error}</p>}<small>Тестовый покупатель: buyer@bonusfera.demo / BuyerDemo2026!</small></form>}
+  function signOut(){setUser(null);setToken("");setBusinessStats(null);}
+  return <main className="page">
+    <header><div className="brand"><b>Б</b> БОНУСФЕРА</div><span className="demo">DEMO / TEST</span></header>
+    <section className="hero"><small>ЭКОСИСТЕМА ВЫГОДНЫХ ПОКУПОК</small><h1>Собирай выгоду.<br/><em>Элемент за элементом.</em></h1><p>Каталог магазинов и услуг, предложения и игровые механики лояльности — в одном демонстрационном кабинете.</p>
+    {user?<div className="signed"><strong>Кабинет открыт</strong><span>{user.full_name} · {user.role}</span><span>{user.email}</span><button onClick={signOut}>Выйти</button></div>:<form className="login" onSubmit={signIn}><h2>Вход в тестовый кабинет</h2><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label><label>Пароль<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy}>{busy?"Входим…":"Войти"}</button>{error&&<p className="error">{error}</p>}<small>Покупатель: buyer@bonusfera.demo / BuyerDemo2026!</small><small>Бизнес: business@bonusfera.demo / BusinessDemo2026!</small></form>}
     <a className="api" href="http://localhost:8000/docs">Документация API ↗</a></section>
-    <section id="features"><small>КАБИНЕТ ПОКУПАТЕЛЯ</small><h2>Всё для выгодных покупок</h2><div className="grid">{cards.map(([icon,title,desc])=><article key={title}><strong>{icon}</strong><h3>{title}</h3><p>{desc}</p><label>СЛЕДУЮЩИЙ ЭТАП</label></article>)}</div></section>
-    <footer>Демонстрационный интерфейс. Реальные начисления и платежи не выполняются.</footer></main>
+    {user?.role==="buyer"&&<section className="cabinet"><small>ЛИЧНЫЙ КАБИНЕТ</small><h2>Привет, {user.full_name}!</h2><p>Здесь будут твои собранные пазлы, история начислений, избранное и дисконтные карты. Сейчас доступен просмотр DEMO-каталога и кампании.</p></section>}
+    {user?.role==="business"&&<section className="cabinet"><small>КАБИНЕТ БИЗНЕСА</small><h2>Управление магазином</h2>{businessStats?<div className="businessStats">{businessStats.businesses.map(b=><article key={b.id}><h3>{b.name}</h3><p>Торговых точек: {b.locations}</p><p>Предложений: {b.offers}</p></article>)}</div>:<p>Не удалось загрузить данные бизнеса.</p>}<p>В следующем этапе здесь появятся редактор предложений, управление точками, сотрудники и подтверждение тестовых операций.</p></section>}
+    <section id="puzzle"><small>ИГРОВАЯ МЕХАНИКА</small><h2>Собери свой пазл покупок</h2><p className="sectionLead">Не обязательно покупать всё в одном месте. Собери разные элементы в магазинах разных категорий — в будущем программа сможет вознаграждать за завершённый маршрут.</p>
+      {puzzles.map(p=><article className="puzzle" key={p.id}><div className="puzzleHead"><span>🧩</span><div><h3>{p.title}</h3><p>{p.description}</p></div></div><div className="pieces">{p.required_businesses.map((slug,i)=>{const b=businesses.find(x=>x.slug===slug);return <div className="piece" key={slug}><b>{["🛒","💊","🧰"][i]||"⭐"}</b><strong>{b?.name||slug}</strong><small>Элемент {i+1}</small></div>})}</div><div className="reward">🎁 Награда в демо: {p.reward_value} виртуальных баллов</div><small className="notice">Пока это демонстрация механики: баллы не имеют денежной стоимости, кэшбэк не выплачивается.</small></article>)}
+    </section>
+    <section id="catalog"><small>КАТАЛОГ DEMO</small><h2>Магазины и партнёры</h2>{catalogError&&<p className="error">{catalogError}. Запусти API и демо-seed, чтобы загрузить данные.</p>}<div className="grid">{businesses.map(b=><article key={b.id}><strong>{b.category.icon}</strong><h3>{b.name}</h3><p>{b.description}</p><small>{b.category.name} · {b.locations.length} точек</small><label>{b.demo_notice}</label></article>)}</div></section>
+    <section id="offers"><small>ПРЕДЛОЖЕНИЯ И АКЦИИ</small><h2>Что можно собрать</h2><div className="offerGrid">{offers.map(o=><article key={o.id}><small>{o.business.name}</small><h3>{o.title}</h3><p>{o.description}</p><b>+{o.reward_value} виртуальных баллов</b></article>)}</div></section>
+    <footer>Демонстрационный интерфейс. Названия брендов используются только в синтетических примерах; партнёрство, интеграции и реальные начисления не заявляются.</footer>
+  </main>
 }
