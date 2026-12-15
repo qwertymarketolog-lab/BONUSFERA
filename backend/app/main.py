@@ -7,8 +7,8 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, field_validator
 from pydantic_settings import BaseSettings
 from pwdlib import PasswordHash
-from sqlalchemy import create_engine, String, Boolean, DateTime, Enum as SAEnum, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
+from sqlalchemy import create_engine, String, Boolean, DateTime, Enum as SAEnum, ForeignKey, Integer, Text, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session, relationship
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://bonusfera:bonusfera_demo_only@localhost:5432/bonusfera"
@@ -16,16 +16,13 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 60
     cors_origins: str = "http://localhost:3000"
-
     @field_validator("jwt_secret")
     @classmethod
     def validate_jwt_secret(cls, value: str) -> str:
         if len(value) < 32 or value in {"replace-this-local-demo-secret-before-running", "local-demo-secret-change-me"}:
             raise ValueError("JWT_SECRET должен быть заменён на локальный секрет длиной не менее 32 символов")
         return value
-
-    class Config:
-        env_file = ".env"
+    class Config: env_file = ".env"
 
 settings = Settings()
 engine = create_engine(settings.database_url, pool_pre_ping=True)
@@ -42,6 +39,55 @@ class User(Base):
     role: Mapped[UserRole]=mapped_column(SAEnum(UserRole, name="user_role"), default=UserRole.buyer)
     is_active: Mapped[bool]=mapped_column(Boolean, default=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+class Category(Base):
+    __tablename__="categories"
+    id: Mapped[int]=mapped_column(primary_key=True)
+    slug: Mapped[str]=mapped_column(String(80),unique=True,index=True)
+    name: Mapped[str]=mapped_column(String(120))
+    icon: Mapped[str]=mapped_column(String(16),default="🏷️")
+class Business(Base):
+    __tablename__="businesses"
+    id: Mapped[int]=mapped_column(primary_key=True)
+    slug: Mapped[str]=mapped_column(String(100),unique=True,index=True)
+    name: Mapped[str]=mapped_column(String(180))
+    description: Mapped[str]=mapped_column(Text,default="")
+    category_id: Mapped[int]=mapped_column(ForeignKey("categories.id"))
+    demo_notice: Mapped[str]=mapped_column(String(240),default="Демонстрационный пример; партнёрство и интеграция не заявляются.")
+    is_published: Mapped[bool]=mapped_column(Boolean,default=True)
+    category: Mapped[Category]=relationship()
+    locations: Mapped[list["StoreLocation"]]=relationship(back_populates="business")
+class StoreLocation(Base):
+    __tablename__="store_locations"
+    id: Mapped[int]=mapped_column(primary_key=True)
+    business_id: Mapped[int]=mapped_column(ForeignKey("businesses.id"))
+    name: Mapped[str]=mapped_column(String(180))
+    city: Mapped[str]=mapped_column(String(100),default="Демо-город")
+    address: Mapped[str]=mapped_column(String(240),default="Тестовый адрес")
+    is_demo: Mapped[bool]=mapped_column(Boolean,default=True)
+    business: Mapped[Business]=relationship(back_populates="locations")
+class Offer(Base):
+    __tablename__="offers"
+    id: Mapped[int]=mapped_column(primary_key=True)
+    business_id: Mapped[int]=mapped_column(ForeignKey("businesses.id"))
+    title: Mapped[str]=mapped_column(String(180))
+    description: Mapped[str]=mapped_column(Text)
+    reward_type: Mapped[str]=mapped_column(String(20),default="points")
+    reward_value: Mapped[int]=mapped_column(Integer,default=0)
+    is_published: Mapped[bool]=mapped_column(Boolean,default=True)
+    demo_only: Mapped[bool]=mapped_column(Boolean,default=True)
+    business: Mapped[Business]=relationship()
+class PuzzleCampaign(Base):
+    __tablename__="puzzle_campaigns"
+    id: Mapped[int]=mapped_column(primary_key=True)
+    slug: Mapped[str]=mapped_column(String(100),unique=True)
+    title: Mapped[str]=mapped_column(String(180))
+    description: Mapped[str]=mapped_column(Text)
+    reward_type: Mapped[str]=mapped_column(String(20),default="points")
+    reward_value: Mapped[int]=mapped_column(Integer,default=100)
+    required_businesses: Mapped[str]=mapped_column(Text,default="[]")
+    is_active: Mapped[bool]=mapped_column(Boolean,default=True)
+    demo_only: Mapped[bool]=mapped_column(Boolean,default=True)
+
 passwords=PasswordHash.recommended()
 bearer=HTTPBearer()
 def db_session():
@@ -62,7 +108,7 @@ class LoginIn(BaseModel):
     password: str
 def public_user(user):
     return {"id":user.id,"email":user.email,"full_name":user.full_name,"role":user.role.value,"is_active":user.is_active}
-app=FastAPI(title="БОНУСФЕРА API",version="0.1.0",description="Демонстрационный API. Не использовать для реальных платежей и персональных данных.")
+app=FastAPI(title="БОНУСФЕРА API",version="0.2.0",description="Демонстрационный API. Не использовать для реальных платежей и персональных данных.")
 app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in settings.cors_origins.split(",")],allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
 @app.get("/health")
 def health(): return {"status":"ok","режим":"демонстрационный"}
@@ -74,5 +120,25 @@ def login(data:LoginIn,db:Session=Depends(db_session)):
     return {"access_token":token_for(user.id),"token_type":"bearer","user":public_user(user)}
 @app.get("/api/v1/auth/me")
 def me(user:User=Depends(current_user)): return public_user(user)
+@app.get("/api/v1/catalog")
+def catalog(db:Session=Depends(db_session)):
+    businesses=db.scalars(select(Business).where(Business.is_published.is_(True)).order_by(Business.name)).all()
+    return [{"id":b.id,"slug":b.slug,"name":b.name,"description":b.description,"category":{"name":b.category.name,"icon":b.category.icon},"demo_notice":b.demo_notice,"locations":[{"id":x.id,"name":x.name,"city":x.city,"address":x.address} for x in b.locations]} for b in businesses]
+@app.get("/api/v1/categories")
+def categories(db:Session=Depends(db_session)):
+    return [{"id":x.id,"slug":x.slug,"name":x.name,"icon":x.icon} for x in db.scalars(select(Category).order_by(Category.name)).all()]
+@app.get("/api/v1/offers")
+def offers(db:Session=Depends(db_session)):
+    rows=db.scalars(select(Offer).where(Offer.is_published.is_(True)).order_by(Offer.id)).all()
+    return [{"id":x.id,"title":x.title,"description":x.description,"reward_type":x.reward_type,"reward_value":x.reward_value,"demo_only":x.demo_only,"business":{"slug":x.business.slug,"name":x.business.name}} for x in rows]
+@app.get("/api/v1/puzzles")
+def puzzles(db:Session=Depends(db_session)):
+    rows=db.scalars(select(PuzzleCampaign).where(PuzzleCampaign.is_active.is_(True))).all()
+    return [{"id":x.id,"slug":x.slug,"title":x.title,"description":x.description,"reward_type":x.reward_type,"reward_value":x.reward_value,"required_businesses":__import__("json").loads(x.required_businesses),"demo_only":x.demo_only} for x in rows]
+@app.get("/api/v1/business/me")
+def business_me(user:User=Depends(current_user),db:Session=Depends(db_session)):
+    if user.role != UserRole.business: raise HTTPException(403,"Доступно только тестовому аккаунту бизнеса")
+    rows=db.scalars(select(Business).order_by(Business.id)).all()
+    return {"account":public_user(user),"businesses":[{"id":b.id,"name":b.name,"locations":len(b.locations),"offers":len(db.scalars(select(Offer).where(Offer.business_id==b.id)).all())} for b in rows]}
 @app.get("/")
 def root(): return {"project":"БОНУСФЕРА","docs":"/docs","режим":"DEMO/TEST"}
