@@ -4,19 +4,59 @@ services:
     environment:
       POSTGRES_DB: bonusfera
       POSTGRES_USER: bonusfera
-      POSTGRES_PASSWORD: bonusfera_demo_only
-    volumes: [bonusfera_db:/var/lib/postgresql/data]
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bonusfera_demo_only}
+    volumes:
+      - bonusfera_db:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL","pg_isready -U bonusfera -d bonusfera"]
+      test: ["CMD-SHELL", "pg_isready -U bonusfera -d bonusfera"]
       interval: 5s
       timeout: 3s
-      retries: 10
-    ports: ["127.0.0.1:5432:5432"]
+      retries: 20
+    restart: unless-stopped
+
   api:
     build: ./backend
-    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://bonusfera:${POSTGRES_PASSWORD:-bonusfera_demo_only}@db:5432/bonusfera
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
+      JWT_ALGORITHM: HS256
+      ACCESS_TOKEN_MINUTES: 60
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
     depends_on:
-      db: {condition: service_healthy}
-    ports: ["127.0.0.1:8000:8000"]
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+  seed:
+    build: ./backend
+    command: ["python", "-m", "app.seed_demo"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://bonusfera:${POSTGRES_PASSWORD:-bonusfera_demo_only}@db:5432/bonusfera
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: "no"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        API_INTERNAL_URL: http://api:8000
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+
 volumes:
   bonusfera_db:
