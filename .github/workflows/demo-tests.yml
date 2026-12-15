@@ -17,6 +17,7 @@ jobs:
     env:
       JWT_SECRET: ci-only-secret-never-used-outside-tests-123456
       DATABASE_URL: postgresql+psycopg://bonusfera:bonusfera_demo_only@127.0.0.1:5432/bonusfera
+      PYTHONPATH: .
     steps:
       - name: Получить исходный код
         uses: actions/checkout@v4
