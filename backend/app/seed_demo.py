@@ -4,6 +4,7 @@ from app.main import Base, engine, SessionLocal, User, UserRole, passwords, Cate
 
 DEMO_USERS=[
     ("buyer@bonusfera.demo","Покупатель Демо","BuyerDemo2026!",UserRole.buyer),
+    ("buyer2@bonusfera.demo","Покупатель Демо 2","BuyerTwoDemo2026!",UserRole.buyer),
     ("business@bonusfera.demo","Магазин Демо","BusinessDemo2026!",UserRole.business),
     ("partner@bonusfera.demo","Партнёр Демо","PartnerDemo2026!",UserRole.partner),
     ("admin@bonusfera.demo","Администратор Демо","AdminDemo2026!",UserRole.admin),
