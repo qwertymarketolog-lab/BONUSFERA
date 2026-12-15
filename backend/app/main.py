@@ -4,7 +4,7 @@ import jwt
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 from pydantic_settings import BaseSettings
 from pwdlib import PasswordHash
 from sqlalchemy import create_engine, String, Boolean, DateTime, Enum as SAEnum, select
@@ -12,12 +12,21 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker,
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://bonusfera:bonusfera_demo_only@localhost:5432/bonusfera"
-    jwt_secret: str = "local-demo-secret-change-me"
+    jwt_secret: str
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 60
     cors_origins: str = "http://localhost:3000"
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def validate_jwt_secret(cls, value: str) -> str:
+        if len(value) < 32 or value in {"replace-this-local-demo-secret-before-running", "local-demo-secret-change-me"}:
+            raise ValueError("JWT_SECRET должен быть заменён на локальный секрет длиной не менее 32 символов")
+        return value
+
     class Config:
         env_file = ".env"
+
 settings = Settings()
 engine = create_engine(settings.database_url, pool_pre_ping=True)
 SessionLocal = sessionmaker(engine, autoflush=False, autocommit=False)
@@ -48,10 +57,6 @@ def current_user(credentials: HTTPAuthorizationCredentials=Depends(bearer), db: 
     user=db.get(User,uid)
     if not user or not user.is_active: raise HTTPException(401,"Учётная запись недоступна")
     return user
-class RegisterIn(BaseModel):
-    email: EmailStr
-    full_name: str
-    password: str
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
@@ -61,15 +66,6 @@ app=FastAPI(title="БОНУСФЕРА API",version="0.1.0",description="Демо
 app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in settings.cors_origins.split(",")],allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
 @app.get("/health")
 def health(): return {"status":"ok","режим":"демонстрационный"}
-@app.post("/api/v1/auth/register",status_code=201)
-def register(data:RegisterIn,db:Session=Depends(db_session)):
-    if len(data.password)<10: raise HTTPException(400,"Пароль должен содержать не менее 10 символов")
-    if len(data.full_name.strip())<2: raise HTTPException(400,"Укажите имя")
-    email=data.email.lower()
-    if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,"Email уже зарегистрирован")
-    user=User(email=email,full_name=data.full_name.strip(),password_hash=passwords.hash(data.password),role=UserRole.buyer)
-    db.add(user); db.commit(); db.refresh(user)
-    return {"access_token":token_for(user.id),"token_type":"bearer","user":public_user(user)}
 @app.post("/api/v1/auth/login")
 def login(data:LoginIn,db:Session=Depends(db_session)):
     user=db.scalar(select(User).where(User.email==data.email.lower()))
@@ -79,4 +75,4 @@ def login(data:LoginIn,db:Session=Depends(db_session)):
 @app.get("/api/v1/auth/me")
 def me(user:User=Depends(current_user)): return public_user(user)
 @app.get("/")
-def root(): return {"project":"БОНУСФЕРА","docs":"/docs"}
+def root(): return {"project":"БОНУСФЕРА","docs":"/docs","режим":"DEMO/TEST"}
