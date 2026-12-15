@@ -7,6 +7,7 @@ type Business = { id:number; slug:string; name:string; description:string; categ
 type Offer = { id:number; title:string; description:string; reward_type:string; reward_value:number; business:{slug:string;name:string} };
 type Puzzle = { id:number; slug:string; title:string; description:string; reward_type:string; reward_value:number; required_businesses:string[] };
 type BusinessStats = {account:User;businesses:{id:number;name:string;locations:number;offers:number}[]};
+type PuzzleProgress = {campaign_slug:string;title:string;required_businesses:string[];completed_businesses:string[];completed_count:number;total_count:number;is_completed:boolean;reward:{type:string;value:number;demo_only:boolean}|null};
 export default function Home(){
   const [email,setEmail]=useState("buyer@bonusfera.demo");
   const [password,setPassword]=useState("BuyerDemo2026!");
@@ -17,6 +18,8 @@ export default function Home(){
   const [businesses,setBusinesses]=useState<Business[]>([]);
   const [offers,setOffers]=useState<Offer[]>([]);
   const [puzzles,setPuzzles]=useState<Puzzle[]>([]);
+  const [puzzleProgress,setPuzzleProgress]=useState<PuzzleProgress[]>([]);
+  const [puzzleBusy,setPuzzleBusy]=useState("");
   const [businessStats,setBusinessStats]=useState<BusinessStats|null>(null);
   const [catalogError,setCatalogError]=useState("");
   useEffect(()=>{ Promise.all([
@@ -33,6 +36,10 @@ export default function Home(){
       const profile=await fetch(`${API}/auth/me`,{headers:{Authorization:`Bearer ${auth.access_token}`}});
       if(!profile.ok)throw new Error("Не удалось загрузить профиль");
       const me=await profile.json() as User;setUser(me);setToken(auth.access_token);
+      if(me.role==="buyer"){
+        const progressResponse=await fetch(API+"/puzzles/progress",{headers:{Authorization:"Bearer "+auth.access_token}});
+        if(progressResponse.ok)setPuzzleProgress(await progressResponse.json());
+      }
       if(me.role==="business"){
         const response=await fetch(`${API}/business/me`,{headers:{Authorization:`Bearer ${auth.access_token}`}});
         if(response.ok)setBusinessStats(await response.json());
@@ -40,7 +47,19 @@ export default function Home(){
     }catch(e){setError(e instanceof Error?e.message:"Ошибка соединения с API");}
     finally{setBusy(false);}
   }
-  function signOut(){setUser(null);setToken("");setBusinessStats(null);}
+  async function completePuzzleStep(campaignSlug:string,businessSlug:string){
+    if(!token||user?.role!=="buyer")return;
+    const key=campaignSlug+":"+businessSlug;setPuzzleBusy(key);setError("");
+    try{
+      const response=await fetch(API+"/puzzles/"+campaignSlug+"/steps/"+businessSlug+"/demo-complete",{method:"POST",headers:{Authorization:"Bearer "+token}});
+      const data=await response.json();if(!response.ok)throw new Error(data.detail||"Не удалось отметить элемент");
+      const refreshed=await fetch(API+"/puzzles/progress",{headers:{Authorization:"Bearer "+token}});
+      if(!refreshed.ok)throw new Error("Не удалось обновить прогресс");
+      setPuzzleProgress(await refreshed.json());
+    }catch(e){setError(e instanceof Error?e.message:"Ошибка операции");}
+    finally{setPuzzleBusy("");}
+  }
+  function signOut(){setUser(null);setToken("");setBusinessStats(null);setPuzzleProgress([]);}
   return <main className="page">
     <header><div className="brand"><b>Б</b> БОНУСФЕРА</div><span className="demo">DEMO / TEST</span></header>
     <section className="hero"><small>ЭКОСИСТЕМА ВЫГОДНЫХ ПОКУПОК</small><h1>Собирай выгоду.<br/><em>Элемент за элементом.</em></h1><p>Каталог магазинов и услуг, предложения и игровые механики лояльности — в одном демонстрационном кабинете.</p>
