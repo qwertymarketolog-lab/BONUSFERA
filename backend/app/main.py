@@ -173,6 +173,8 @@ def complete_puzzle_step(campaign_slug:str,business_slug:str,user:User=Depends(c
     campaign=db.scalar(select(PuzzleCampaign).where(PuzzleCampaign.slug==campaign_slug,PuzzleCampaign.is_active.is_(True)))
     if not campaign: raise HTTPException(404,"Активная кампания не найдена")
     required=__import__("json").loads(campaign.required_businesses)
+    if campaign.reward_type != "points" or campaign.reward_value < 0:
+        raise HTTPException(409,"Для DEMO-пазла разрешены только неотрицательные виртуальные баллы")
     if business_slug not in required: raise HTTPException(400,"Этот элемент не входит в кампанию")
     existing=db.scalar(select(PuzzleProgress).where(PuzzleProgress.user_id==user.id,PuzzleProgress.campaign_id==campaign.id,PuzzleProgress.business_slug==business_slug))
     if not existing:
