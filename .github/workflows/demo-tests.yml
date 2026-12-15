@@ -1,0 +1,211 @@
+name: Проверки DEMO/TEST
+
+on:
+  push:
+    branches:
+      - work/mvp-foundation-2026-12-15
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: bonusfera
+          POSTGRES_USER: bonusfera
+          POSTGRES_PASSWORD: bonusfera_demo_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bonusfera -d bonusfera"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      JWT_SECRET: ci-only-secret-never-used-outside-tests-123456
+      DATABASE_URL: postgresql+psycopg://bonusfera:bonusfera_demo_only@127.0.0.1:5432/bonusfera
+      PYTHONPATH: .
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Установить зависимости
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+          pip install "pytest>=8.3" "httpx>=0.27"
+      - name: Проверить Python-синтаксис
+        run: python -m compileall -q app tests
+      - name: Запустить тесты DEMO-ограничений
+        run: pytest -q
+      - name: Проверить миграции на чистой PostgreSQL
+        run: alembic upgrade head
+      - name: Создать DEMO-данные
+        run: python -m app.seed_demo
+      - name: Проверить API и полный сценарий пазла
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          for attempt in $(seq 1 30); do
+            if python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          python - <<'PY'
+          import json
+          import urllib.request
+          from concurrent.futures import ThreadPoolExecutor
+          from sqlalchemy import select, func
+          from app.main import SessionLocal, User, PuzzleRewardGrant
+          base = "http://127.0.0.1:8000"
+          def get(path, token=None):
+              headers = {"Authorization": f"Bearer {token}"} if token else {}
+              req = urllib.request.Request(base + path, headers=headers)
+              with urllib.request.urlopen(req, timeout=5) as response:
+                  return json.load(response)
+          def post(path, payload=None, token=None):
+              headers = {"Content-Type": "application/json"}
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              data = json.dumps(payload or {}).encode()
+              req = urllib.request.Request(base + path, data=data, headers=headers, method="POST")
+              with urllib.request.urlopen(req, timeout=10) as response:
+                  return json.load(response)
+          assert get("/health")["status"] == "ok"
+          assert len(get("/api/v1/catalog")) >= 3
+          assert len(get("/api/v1/offers")) >= 3
+          campaigns = get("/api/v1/puzzles")
+          assert len(campaigns) == 1
+          campaign = campaigns[0]
+          slug = campaign["slug"]
+          buyer = post("/api/v1/auth/login", {
+              "email": "buyer@bonusfera.demo",
+              "password": "BuyerDemo2026!"
+          })
+          token = buyer["access_token"]
+          initial = get("/api/v1/puzzles/progress", token)
+          assert initial[0]["completed_count"] == 0
+          stages = campaign["required_businesses"]
+          for stage in stages[:-1]:
+              post(f"/api/v1/puzzles/{slug}/steps/{stage}/demo-complete", token=token)
+          final_path = f"/api/v1/puzzles/{slug}/steps/{stages[-1]}/demo-complete"
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              results = list(pool.map(lambda _: post(final_path, token=token), range(2)))
+          assert all(result["is_completed"] for result in results)
+          assert all(result["reward"] == {"type": "points", "value": 150, "demo_only": True} for result in results)
+          # Re-authentication must return the same persisted progress.
+          relogin = post("/api/v1/auth/login", {
+              "email": "buyer@bonusfera.demo",
+              "password": "BuyerDemo2026!"
+          })
+          persisted = get("/api/v1/puzzles/progress", relogin["access_token"])
+          assert persisted[0]["is_completed"] is True
+          assert persisted[0]["reward"]["value"] == 150
+          # A second buyer starts with an independent progress record.
+          second = post("/api/v1/auth/login", {
+              "email": "buyer2@bonusfera.demo",
+              "password": "BuyerTwoDemo2026!"
+          })
+          second_progress = get("/api/v1/puzzles/progress", second["access_token"])
+          assert second_progress[0]["completed_count"] == 0
+          with SessionLocal() as db:
+              buyer_id = db.scalar(select(User.id).where(User.email == "buyer@bonusfera.demo"))
+              grants = db.scalar(select(func.count(PuzzleRewardGrant.id)).where(PuzzleRewardGrant.user_id == buyer_id))
+              assert grants == 1
+          print("DEMO smoke test passed: migrations, seed, catalog, login, persisted progress, buyer isolation, concurrent idempotency and one virtual reward.")
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Установить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Установить зависимости
+        run: npm install
+      - name: Проверить production-сборку
+        env:
+          NEXT_PUBLIC_API_URL: /api/v1
+          API_INTERNAL_URL: http://127.0.0.1:8000
+        run: npm run build
+
+  compose-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Подготовить временные секреты DEMO
+        run: |
+          cat > .env <<'EOF'
+          POSTGRES_PASSWORD=ci_demo_password_12345
+          JWT_SECRET=ci-only-secret-never-used-outside-tests-123456
+          CORS_ORIGINS=http://localhost:3000
+          EOF
+      - name: Запустить полный стек Docker Compose
+        run: docker compose up --build -d
+      - name: Проверить интерфейс, API proxy и пользовательский сценарий
+        run: |
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          python - <<'PY'
+          import json
+          import urllib.request
+          base = "http://127.0.0.1:3000"
+          def get(path, token=None):
+              headers = {"Authorization": f"Bearer {token}"} if token else {}
+              request = urllib.request.Request(base + path, headers=headers)
+              with urllib.request.urlopen(request, timeout=10) as response:
+                  return response.read(), response.headers.get("Content-Type", "")
+          def post(path, payload=None, token=None):
+              headers = {"Content-Type": "application/json"}
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              request = urllib.request.Request(base + path, data=json.dumps(payload or {}).encode(), headers=headers, method="POST")
+              with urllib.request.urlopen(request, timeout=10) as response:
+                  return json.load(response)
+          html, content_type = get("/")
+          assert "БОНУСФЕРА" in html.decode("utf-8") and "text/html" in content_type
+          assert "application/json" in get("/api/v1/catalog")[1]
+          assert len(json.loads(get("/api/v1/catalog")[0])) >= 3
+          assert len(json.loads(get("/api/v1/offers")[0])) >= 3
+          assert "text/html" in get("/api-docs")[1]
+          assert "application/json" in get("/openapi.json")[1]
+          campaign = json.loads(get("/api/v1/puzzles")[0])[0]
+          login = post("/api/v1/auth/login", {"email":"buyer@bonusfera.demo","password":"BuyerDemo2026!"})
+          token = login["access_token"]
+          for stage in campaign["required_businesses"]:
+              result = post(f"/api/v1/puzzles/{campaign['slug']}/steps/{stage}/demo-complete", token=token)
+          assert result["is_completed"] and result["reward"]["value"] == 150
+          again = post("/api/v1/auth/login", {"email":"buyer@bonusfera.demo","password":"BuyerDemo2026!"})
+          persisted = json.loads(get("/api/v1/puzzles/progress", again["access_token"])[0])
+          assert persisted[0]["is_completed"] and persisted[0]["reward"]["value"] == 150
+          second = post("/api/v1/auth/login", {"email":"buyer2@bonusfera.demo","password":"BuyerTwoDemo2026!"})
+          isolated = json.loads(get("/api/v1/puzzles/progress", second["access_token"])[0])
+          assert isolated[0]["completed_count"] == 0
+          print("Docker Compose end-to-end DEMO test passed.")
+          PY
+      - name: Диагностика контейнеров при сбое
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+      - name: Остановить тестовый стек
+        if: always()
+        run: docker compose down -v
