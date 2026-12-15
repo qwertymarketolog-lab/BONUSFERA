@@ -3,7 +3,7 @@ from enum import Enum
 import jwt
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr
 from pydantic_settings import BaseSettings
 from pwdlib import PasswordHash
@@ -34,7 +34,7 @@ class User(Base):
     is_active: Mapped[bool]=mapped_column(Boolean, default=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 passwords=PasswordHash.recommended()
-oauth2=OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+bearer=HTTPBearer()
 def db_session():
     db=SessionLocal()
     try: yield db
@@ -42,8 +42,8 @@ def db_session():
 def token_for(user_id: int):
     exp=datetime.now(timezone.utc)+timedelta(minutes=settings.access_token_minutes)
     return jwt.encode({"sub":str(user_id),"exp":exp},settings.jwt_secret,algorithm=settings.jwt_algorithm)
-def current_user(token: str=Depends(oauth2), db: Session=Depends(db_session)):
-    try: uid=int(jwt.decode(token,settings.jwt_secret,algorithms=[settings.jwt_algorithm])["sub"])
+def current_user(credentials: HTTPAuthorizationCredentials=Depends(bearer), db: Session=Depends(db_session)):
+    try: uid=int(jwt.decode(credentials.credentials,settings.jwt_secret,algorithms=[settings.jwt_algorithm])["sub"])
     except (jwt.PyJWTError,ValueError,KeyError): raise HTTPException(401,"Недействительный токен")
     user=db.get(User,uid)
     if not user or not user.is_active: raise HTTPException(401,"Учётная запись недоступна")
