@@ -52,6 +52,7 @@ class Business(Base):
     name: Mapped[str]=mapped_column(String(180))
     description: Mapped[str]=mapped_column(Text,default="")
     category_id: Mapped[int]=mapped_column(ForeignKey("categories.id"))
+    owner_user_id: Mapped[int]=mapped_column(ForeignKey("users.id"))
     demo_notice: Mapped[str]=mapped_column(String(240),default="Демонстрационный пример; партнёрство и интеграция не заявляются.")
     is_published: Mapped[bool]=mapped_column(Boolean,default=True)
     category: Mapped[Category]=relationship()
@@ -138,7 +139,7 @@ def puzzles(db:Session=Depends(db_session)):
 @app.get("/api/v1/business/me")
 def business_me(user:User=Depends(current_user),db:Session=Depends(db_session)):
     if user.role != UserRole.business: raise HTTPException(403,"Доступно только тестовому аккаунту бизнеса")
-    rows=db.scalars(select(Business).order_by(Business.id)).all()
+    rows=db.scalars(select(Business).where(Business.owner_user_id==user.id).order_by(Business.id)).all()
     return {"account":public_user(user),"businesses":[{"id":b.id,"name":b.name,"locations":len(b.locations),"offers":len(db.scalars(select(Offer).where(Offer.business_id==b.id)).all())} for b in rows]}
 @app.get("/")
 def root(): return {"project":"БОНУСФЕРА","docs":"/docs","режим":"DEMO/TEST"}
