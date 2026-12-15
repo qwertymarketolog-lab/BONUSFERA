@@ -32,3 +32,20 @@ jobs:
         run: python -m compileall -q app tests
       - name: Запустить тесты DEMO-ограничений
         run: pytest -q
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+      - name: Установить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Установить зависимости
+        run: npm install
+      - name: Проверить production-сборку
+        run: npm run build
