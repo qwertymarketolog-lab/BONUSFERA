@@ -187,7 +187,7 @@ jobs:
               with urllib.request.urlopen(request, timeout=10) as response:
                   return json.load(response)
           html, content_type = get("/")
-          assert b"БОНУСФЕРА" in html and "text/html" in content_type
+          assert "БОНУСФЕРА" in html.decode("utf-8") and "text/html" in content_type
           assert "application/json" in get("/api/v1/catalog")[1]
           assert len(json.loads(get("/api/v1/catalog")[0])) >= 3
           assert len(json.loads(get("/api/v1/offers")[0])) >= 3
