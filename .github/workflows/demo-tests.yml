@@ -11,6 +11,20 @@ on:
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: bonusfera
+          POSTGRES_USER: bonusfera
+          POSTGRES_PASSWORD: bonusfera_demo_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bonusfera -d bonusfera"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     defaults:
       run:
         working-directory: backend
@@ -28,11 +42,64 @@ jobs:
       - name: Установить зависимости
         run: |
           python -m pip install --upgrade pip
-          pip install "fastapi>=0.115,<1" "uvicorn[standard]>=0.30,<1" "sqlalchemy>=2,<3" "psycopg[binary]>=3.2,<4" "alembic>=1.14,<2" "pydantic-settings>=2.6,<3" "pwdlib[argon2]>=0.2,<1" "PyJWT>=2.10,<3" "email-validator>=2.2,<3" "pytest>=8.3" "httpx>=0.27"
+          pip install .
+          pip install "pytest>=8.3" "httpx>=0.27"
       - name: Проверить Python-синтаксис
         run: python -m compileall -q app tests
       - name: Запустить тесты DEMO-ограничений
         run: pytest -q
+      - name: Проверить миграции на чистой PostgreSQL
+        run: alembic upgrade head
+      - name: Создать DEMO-данные
+        run: python -m app.seed_demo
+      - name: Проверить API и полный сценарий пазла
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          for attempt in $(seq 1 30); do
+            if python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          python - <<'PY'
+          import json
+          import urllib.request
+          base = "http://127.0.0.1:8000"
+          def get(path, token=None):
+              headers = {"Authorization": f"Bearer {token}"} if token else {}
+              req = urllib.request.Request(base + path, headers=headers)
+              with urllib.request.urlopen(req, timeout=5) as response:
+                  return json.load(response)
+          def post(path, payload=None, token=None):
+              headers = {"Content-Type": "application/json"}
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              data = json.dumps(payload or {}).encode()
+              req = urllib.request.Request(base + path, data=data, headers=headers, method="POST")
+              with urllib.request.urlopen(req, timeout=5) as response:
+                  return json.load(response)
+          assert get("/health")["status"] == "ok"
+          assert len(get("/api/v1/catalog")) >= 3
+          assert len(get("/api/v1/offers")) >= 3
+          campaigns = get("/api/v1/puzzles")
+          assert len(campaigns) == 1
+          login = post("/api/v1/auth/login", {
+              "email": "buyer@bonusfera.demo",
+              "password": "BuyerDemo2026!"
+          })
+          token = login["access_token"]
+          progress = get("/api/v1/puzzles/progress", token)
+          assert progress[0]["completed_count"] == 0
+          slug = campaigns[0]["slug"]
+          for stage in campaigns[0]["required_businesses"]:
+              result = post(f"/api/v1/puzzles/{slug}/steps/{stage}/demo-complete", token=token)
+          assert result["is_completed"] is True
+          assert result["reward"] == {"type": "points", "value": 150, "demo_only": True}
+          final = get("/api/v1/puzzles/progress", token)
+          assert final[0]["is_completed"] is True
+          assert final[0]["reward"]["value"] == 150
+          print("DEMO smoke test passed: catalog, login, puzzle progress and one-time virtual reward.")
+          PY
 
   frontend-build:
     runs-on: ubuntu-latest
@@ -49,4 +116,7 @@ jobs:
       - name: Установить зависимости
         run: npm install
       - name: Проверить production-сборку
+        env:
+          NEXT_PUBLIC_API_URL: /api/v1
+          API_INTERNAL_URL: http://127.0.0.1:8000
         run: npm run build
