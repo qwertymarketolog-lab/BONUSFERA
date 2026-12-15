@@ -35,6 +35,7 @@ docker compose logs --tail=100 api seed frontend
 
 Тестовый вход:
 - покупатель: buyer@bonusfera.demo / BuyerDemo2026!
+- покупатель 2: buyer2@bonusfera.demo / BuyerTwoDemo2026! (проверка изоляции)
 - бизнес: business@bonusfera.demo / BusinessDemo2026!
 
 Учетные данные синтетические и публичные. Не использовать их в системах с реальными данными.
