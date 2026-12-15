@@ -46,3 +46,16 @@ def test_catalog_and_puzzle_endpoints_are_public_demo_routes():
     assert "/api/v1/offers" in paths
     assert "/api/v1/puzzles" in paths
     assert "/api/v1/business/me" in paths
+
+def test_puzzle_progress_routes_require_authentication():
+    client = TestClient(app)
+    assert client.get("/api/v1/puzzles/progress").status_code in (401, 403)
+    assert client.post(
+        "/api/v1/puzzles/demo-city-puzzle/steps/demo-grocery/demo-complete"
+    ).status_code in (401, 403)
+
+
+def test_puzzle_progress_and_demo_completion_routes_exist():
+    paths = {route.path for route in app.routes}
+    assert "/api/v1/puzzles/progress" in paths
+    assert "/api/v1/puzzles/{campaign_slug}/steps/{business_slug}/demo-complete" in paths
