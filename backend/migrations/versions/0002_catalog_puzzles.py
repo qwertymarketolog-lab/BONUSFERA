@@ -19,6 +19,7 @@ def upgrade():
         sa.Column("name",sa.String(180),nullable=False),
         sa.Column("description",sa.Text(),nullable=False,server_default=""),
         sa.Column("category_id",sa.Integer(),sa.ForeignKey("categories.id"),nullable=False),
+        sa.Column("owner_user_id",sa.Integer(),sa.ForeignKey("users.id"),nullable=False),
         sa.Column("demo_notice",sa.String(240),nullable=False,server_default="Демонстрационный пример; партнёрство и интеграция не заявляются."),
         sa.Column("is_published",sa.Boolean(),nullable=False,server_default=sa.true()))
     op.create_index("ix_businesses_slug","businesses",["slug"],unique=True)
