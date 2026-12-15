@@ -38,3 +38,11 @@ def test_jwt_secret_must_be_long_and_non_placeholder():
 def test_valid_test_secret_is_accepted():
     configured = Settings(_env_file=None, jwt_secret="x" * 40)
     assert configured.jwt_secret == "x" * 40
+
+def test_catalog_and_puzzle_endpoints_are_public_demo_routes():
+    paths = {route.path for route in app.routes}
+    assert "/api/v1/catalog" in paths
+    assert "/api/v1/categories" in paths
+    assert "/api/v1/offers" in paths
+    assert "/api/v1/puzzles" in paths
+    assert "/api/v1/business/me" in paths
