@@ -64,6 +64,9 @@ jobs:
           python - <<'PY'
           import json
           import urllib.request
+          from concurrent.futures import ThreadPoolExecutor
+          from sqlalchemy import select, func
+          from app.main import SessionLocal, User, PuzzleRewardGrant
           base = "http://127.0.0.1:8000"
           def get(path, token=None):
               headers = {"Authorization": f"Bearer {token}"} if token else {}
@@ -76,30 +79,50 @@ jobs:
                   headers["Authorization"] = f"Bearer {token}"
               data = json.dumps(payload or {}).encode()
               req = urllib.request.Request(base + path, data=data, headers=headers, method="POST")
-              with urllib.request.urlopen(req, timeout=5) as response:
+              with urllib.request.urlopen(req, timeout=10) as response:
                   return json.load(response)
           assert get("/health")["status"] == "ok"
           assert len(get("/api/v1/catalog")) >= 3
           assert len(get("/api/v1/offers")) >= 3
           campaigns = get("/api/v1/puzzles")
           assert len(campaigns) == 1
-          login = post("/api/v1/auth/login", {
+          campaign = campaigns[0]
+          slug = campaign["slug"]
+          buyer = post("/api/v1/auth/login", {
               "email": "buyer@bonusfera.demo",
               "password": "BuyerDemo2026!"
           })
-          token = login["access_token"]
-          progress = get("/api/v1/puzzles/progress", token)
-          assert progress[0]["completed_count"] == 0
-          slug = campaigns[0]["slug"]
-          for stage in campaigns[0]["required_businesses"]:
-              result = post(f"/api/v1/puzzles/{slug}/steps/{stage}/demo-complete", token=token)
-          assert result["is_completed"] is True
-          assert result["reward"] == {"type": "points", "value": 150, "demo_only": True}
-          final = get("/api/v1/puzzles/progress", token)
-          assert final[0]["is_completed"] is True
-          assert final[0]["reward"]["value"] == 150
-          print("DEMO smoke test passed: catalog, login, puzzle progress and one-time virtual reward.")
-          PY
+          token = buyer["access_token"]
+          initial = get("/api/v1/puzzles/progress", token)
+          assert initial[0]["completed_count"] == 0
+          stages = campaign["required_businesses"]
+          for stage in stages[:-1]:
+              post(f"/api/v1/puzzles/{slug}/steps/{stage}/demo-complete", token=token)
+          final_path = f"/api/v1/puzzles/{slug}/steps/{stages[-1]}/demo-complete"
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              results = list(pool.map(lambda _: post(final_path, token=token), range(2)))
+          assert all(result["is_completed"] for result in results)
+          assert all(result["reward"] == {"type": "points", "value": 150, "demo_only": True} for result in results)
+          # Re-authentication must return the same persisted progress.
+          relogin = post("/api/v1/auth/login", {
+              "email": "buyer@bonusfera.demo",
+              "password": "BuyerDemo2026!"
+          })
+          persisted = get("/api/v1/puzzles/progress", relogin["access_token"])
+          assert persisted[0]["is_completed"] is True
+          assert persisted[0]["reward"]["value"] == 150
+          # A second buyer starts with an independent progress record.
+          second = post("/api/v1/auth/login", {
+              "email": "buyer2@bonusfera.demo",
+              "password": "BuyerTwoDemo2026!"
+          })
+          second_progress = get("/api/v1/puzzles/progress", second["access_token"])
+          assert second_progress[0]["completed_count"] == 0
+          with SessionLocal() as db:
+              buyer_id = db.scalar(select(User.id).where(User.email == "buyer@bonusfera.demo"))
+              grants = db.scalar(select(func.count(PuzzleRewardGrant.id)).where(PuzzleRewardGrant.user_id == buyer_id))
+              assert grants == 1
+          print("DEMO smoke test passed: migrations, seed, catalog, login, persisted progress, buyer isolation, concurrent idempotency and one virtual reward.")
 
   frontend-build:
     runs-on: ubuntu-latest
@@ -119,4 +142,6 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: /api/v1
           API_INTERNAL_URL: http://127.0.0.1:8000
-        run: npm run build
+        run: |
+          npm run build
+          docker build -t bonusfera-frontend:ci .
